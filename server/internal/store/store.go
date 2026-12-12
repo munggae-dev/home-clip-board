@@ -56,12 +56,18 @@ func (s *Store) UploadDir() string {
 }
 
 func (s *Store) migrate() error {
-	_, err := s.db.Exec(`
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	_, err = tx.Exec(`
 		CREATE TABLE IF NOT EXISTS queue_items (
 			id TEXT PRIMARY KEY,
 			type TEXT NOT NULL,
 			content TEXT,
 			file_path TEXT,
+			filename TEXT NOT NULL DEFAULT '',
 			mime TEXT,
 			size INTEGER NOT NULL DEFAULT 0,
 			created_at TEXT NOT NULL
@@ -77,7 +83,19 @@ func (s *Store) migrate() error {
 			UPDATE queue_creation_requests SET digest = NULL WHERE item_id = OLD.id;
 		END;
 	`)
-	return err
+	if err != nil {
+		return err
+	}
+	var hasFilename bool
+	if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('queue_items') WHERE name = 'filename')`).Scan(&hasFilename); err != nil {
+		return err
+	}
+	if !hasFilename {
+		if _, err := tx.Exec(`ALTER TABLE queue_items ADD COLUMN filename TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // Insert records the request and its queue item atomically. A deleted item's
@@ -120,15 +138,15 @@ func (s *Store) Insert(item model.QueueItem, key string, digest []byte) (*model.
 			if existing == nil {
 				return nil, false, ErrItemDeleted
 			}
-			if existing.Type != item.Type || existing.Mime != item.Mime {
+			if existing.Type != item.Type || existing.Mime != item.Mime || existing.Filename != item.Filename {
 				return nil, false, ErrRequestConflict
 			}
 			return existing, false, nil
 		}
 	}
 
-	_, err = tx.Exec(`INSERT INTO queue_items (id, type, content, file_path, mime, size, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		item.ID, item.Type, item.Content, item.FilePath, item.Mime, item.Size, item.CreatedAt.Format(time.RFC3339Nano))
+	_, err = tx.Exec(`INSERT INTO queue_items (id, type, content, file_path, filename, mime, size, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		item.ID, item.Type, item.Content, item.FilePath, item.Filename, item.Mime, item.Size, item.CreatedAt.Format(time.RFC3339Nano))
 	if err != nil {
 		return nil, false, err
 	}
@@ -143,7 +161,7 @@ func (s *Store) List(limit int) ([]model.QueueItemMeta, error) {
 		limit = 100
 	}
 	rows, err := s.db.Query(
-		`SELECT id, type, content, file_path, mime, size, created_at FROM queue_items ORDER BY created_at DESC LIMIT ?`,
+		`SELECT id, type, content, filename, mime, size, created_at FROM queue_items ORDER BY created_at DESC LIMIT ?`,
 		limit,
 	)
 	if err != nil {
@@ -153,15 +171,16 @@ func (s *Store) List(limit int) ([]model.QueueItemMeta, error) {
 
 	var items []model.QueueItemMeta
 	for rows.Next() {
-		var id, typ, content, filePath, mime, createdStr string
+		var id, typ, content, filename, mime, createdStr string
 		var size int64
-		if err := rows.Scan(&id, &typ, &content, &filePath, &mime, &size, &createdStr); err != nil {
+		if err := rows.Scan(&id, &typ, &content, &filename, &mime, &size, &createdStr); err != nil {
 			return nil, err
 		}
 		createdAt, _ := time.Parse(time.RFC3339Nano, createdStr)
 		meta := model.QueueItemMeta{
 			ID:        id,
 			Type:      typ,
+			Filename:  filename,
 			Mime:      mime,
 			Size:      size,
 			CreatedAt: createdAt,
@@ -189,9 +208,9 @@ func getByID(q rowQuerier, id string) (*model.QueueItem, error) {
 	var item model.QueueItem
 	var createdStr string
 	err := q.QueryRow(
-		`SELECT id, type, content, file_path, mime, size, created_at FROM queue_items WHERE id = ?`,
+		`SELECT id, type, content, file_path, filename, mime, size, created_at FROM queue_items WHERE id = ?`,
 		id,
-	).Scan(&item.ID, &item.Type, &item.Content, &item.FilePath, &item.Mime, &item.Size, &createdStr)
+	).Scan(&item.ID, &item.Type, &item.Content, &item.FilePath, &item.Filename, &item.Mime, &item.Size, &createdStr)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -215,7 +234,7 @@ func (s *Store) Delete(id string) (*model.QueueItem, error) {
 	if err != nil || deleted == 0 {
 		return nil, err
 	}
-	if item.Type == model.TypeImage && item.FilePath != "" {
+	if item.FilePath != "" {
 		full := filepath.Join(s.uploadDir, item.FilePath)
 		_ = os.Remove(full)
 	}

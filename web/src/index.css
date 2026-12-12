@@ -99,6 +99,14 @@ a {
 .header-actions {
   display: flex;
   gap: 0.5rem;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+@media (max-width: 380px) {
+  .board-title h1 {
+    font-size: 1.125rem;
+  }
 }
 
 .back-link {
@@ -355,6 +363,12 @@ a {
   border-radius: 8px;
   font-size: 0.9rem;
   margin-bottom: 1rem;
+  overflow-wrap: anywhere;
+}
+
+.banner ul {
+  margin: 0.35rem 0;
+  padding-left: 1.2rem;
 }
 
 .banner.warn {
@@ -377,7 +391,7 @@ a {
 }
 
 .empty {
-  color: #64748b;
+  color: #94a3b8;
   font-size: 0.9rem;
 }
 
@@ -421,6 +435,15 @@ a {
   color: #e9d5ff;
 }
 
+.badge.file {
+  background: #134e4a;
+  color: #99f6e4;
+}
+
+.queue-item-main.file {
+  cursor: default;
+}
+
 .queue-item-body {
   flex: 1;
   min-width: 0;
@@ -433,7 +456,7 @@ a {
 
 .meta {
   font-size: 0.75rem;
-  color: #64748b;
+  color: #a5b4cb;
 }
 
 .thumb {
@@ -457,6 +480,15 @@ a {
   gap: 0.5rem;
   margin-top: 0.65rem;
   flex-wrap: wrap;
+}
+
+@media (pointer: coarse), (max-width: 480px) {
+  .queue-item-actions .btn,
+  .header-actions .btn {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
 }
 
 .expanded-text {
@@ -559,7 +591,7 @@ input[type='file'] {
   display: block;
 }
 
-@media (hover: hover) and (pointer: fine) {
+@media (hover: hover) and (pointer: fine) and (min-width: 481px) {
   .desktop-only {
     display: block;
   }
@@ -573,7 +605,12 @@ input[type='file'] {
   }
 }
 
-.share-photos {
+.upload-limits {
+  color: #94a3b8;
+  margin-bottom: 0;
+}
+
+.share-files {
   display: grid;
   gap: 0.65rem;
   margin: 0 0 1rem;
@@ -581,7 +618,7 @@ input[type='file'] {
   list-style: none;
 }
 
-.share-photos li {
+.share-files li {
   display: flex;
   align-items: center;
   gap: 0.75rem;
@@ -589,7 +626,7 @@ input[type='file'] {
   overflow-wrap: anywhere;
 }
 
-.share-photos p {
+.share-files p {
   margin: 0.25rem 0 0;
 }
 

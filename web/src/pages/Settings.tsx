@@ -75,7 +75,7 @@ function VersionInfo() {
           ) : (
             <p>홈 화면 아이콘으로 앱을 열어 실행 주소 버전을 확인하세요. 버전 표기 이전 설치본은 값이 표시되지 않을 수 있습니다.</p>
           )}
-          <p>실행 주소 버전은 앱을 연 주소에서 읽은 값입니다. 갤러리 공유 메뉴를 등록하는 설치 패키지(WebAPK)의 업데이트 상태는 Chrome 주소창에 <code>chrome://webapks</code>를 입력해 확인하세요.</p>
+          <p>파일 앱이나 갤러리의 공유 메뉴에 보드가 없다면 Chrome 주소창에 <code>chrome://webapks</code>를 입력해 설치 패키지(WebAPK)의 업데이트 상태를 확인하세요.</p>
         </div>
       )}
     </section>

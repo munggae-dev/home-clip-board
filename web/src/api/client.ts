@@ -1,3 +1,5 @@
+import { fileKind } from '../lib/input-files'
+
 export class ApiError extends Error {
   status: number
 
@@ -9,7 +11,8 @@ export class ApiError extends Error {
 
 export type QueueItemMeta = {
   id: string
-  type: 'text' | 'image'
+  type: 'text' | 'image' | 'file'
+  filename?: string
   preview?: string
   mime?: string
   size?: number
@@ -19,7 +22,8 @@ export type QueueItemMeta = {
 
 export type QueueItem = {
   id: string
-  type: 'text' | 'image'
+  type: QueueItemMeta['type']
+  filename?: string
   content?: string
   mime?: string
   size?: number
@@ -78,10 +82,10 @@ export async function createText(content: string, requestId?: string): Promise<Q
   })
 }
 
-export async function createImage(file: File, requestId?: string): Promise<QueueItem> {
+export async function uploadFile(file: File, requestId?: string): Promise<QueueItem> {
   const form = new FormData()
   form.append('file', file)
-  return request('/api/queue/image', {
+  return request(`/api/queue/${fileKind(file)}`, {
     method: 'POST',
     headers: requestId ? { 'Idempotency-Key': requestId } : undefined,
     body: form,

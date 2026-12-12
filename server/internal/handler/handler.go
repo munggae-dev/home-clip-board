@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
@@ -16,14 +17,10 @@ import (
 	"github.com/munggae-dev/home-clip-board/server/internal/store"
 )
 
-const maxImageSize = 10 << 20 // 10MB
-
-var allowedMimes = map[string]bool{
-	"image/jpeg": true,
-	"image/png":  true,
-	"image/webp": true,
-	"image/gif":  true,
-}
+const (
+	maxImageSize = 10 << 20
+	maxFileSize  = 5_000_000
+)
 
 type Handler struct {
 	store   *store.Store
@@ -41,6 +38,7 @@ func (h *Handler) Register(app *fiber.App) {
 	api.Get("/queue/events", h.QueueEvents)
 	api.Post("/queue/text", h.CreateText)
 	api.Post("/queue/image", h.CreateImage)
+	api.Post("/queue/file", h.CreateFile)
 	api.Get("/queue/:id", h.GetQueueItem)
 	api.Get("/queue/:id/file", h.GetQueueFile)
 	api.Delete("/queue/:id", h.DeleteQueueItem)
@@ -113,6 +111,14 @@ func (h *Handler) CreateText(c *fiber.Ctx) error {
 }
 
 func (h *Handler) CreateImage(c *fiber.Ctx) error {
+	return h.createUpload(c, model.TypeImage)
+}
+
+func (h *Handler) CreateFile(c *fiber.Ctx) error {
+	return h.createUpload(c, model.TypeFile)
+}
+
+func (h *Handler) createUpload(c *fiber.Ctx, kind string) error {
 	key, err := requestKey(c)
 	if err != nil {
 		return err
@@ -121,25 +127,27 @@ func (h *Handler) CreateImage(c *fiber.Ctx) error {
 	if err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, "file field required")
 	}
-	if file.Size > maxImageSize {
-		return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("file exceeds %d bytes", maxImageSize))
+	upload := model.QueueItem{Type: kind, FilePath: uuid.NewString(), Mime: "application/octet-stream"}
+	if kind == model.TypeImage {
+		if file.Size > maxImageSize {
+			return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("file exceeds %d bytes", maxImageSize))
+		}
+		upload.Mime = file.Header.Get("Content-Type")
+		if upload.Mime == "" {
+			upload.Mime = mime.TypeByExtension(filepath.Ext(file.Filename))
+		}
+		ext := extForMime(upload.Mime)
+		if ext == "" {
+			return fiber.NewError(fiber.StatusBadRequest, "unsupported image type")
+		}
+		upload.FilePath += ext
+	} else {
+		if file.Size > maxFileSize {
+			return fiber.NewError(fiber.StatusRequestEntityTooLarge, "첨부파일은 5 MB까지 보낼 수 있습니다.")
+		}
+		upload.Filename = downloadName(file.Filename)
 	}
-
-	contentType := file.Header.Get("Content-Type")
-	if contentType == "" {
-		contentType = mime.TypeByExtension(filepath.Ext(file.Filename))
-	}
-	if !allowedMimes[contentType] {
-		return fiber.NewError(fiber.StatusBadRequest, "unsupported image type")
-	}
-
-	ext := extForMime(contentType)
-	if ext == "" {
-		return fiber.NewError(fiber.StatusBadRequest, "unsupported image type")
-	}
-
-	relName := uuid.New().String() + ext
-	dest := filepath.Join(h.store.UploadDir(), relName)
+	dest := filepath.Join(h.store.UploadDir(), upload.FilePath)
 
 	src, err := file.Open()
 	if err != nil {
@@ -166,7 +174,8 @@ func (h *Handler) CreateImage(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
 	}
 
-	item, created, err := h.store.Insert(model.QueueItem{Type: model.TypeImage, FilePath: relName, Mime: contentType, Size: written}, key, sum.Sum(nil))
+	upload.Size = written
+	item, created, err := h.store.Insert(upload, key, sum.Sum(nil))
 	if !created {
 		os.Remove(dest)
 	}
@@ -189,17 +198,43 @@ func (h *Handler) GetQueueFile(c *fiber.Ctx) error {
 	if err != nil {
 		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
 	}
-	if item == nil || item.Type != model.TypeImage {
+	if item == nil || (item.Type != model.TypeImage && item.Type != model.TypeFile) {
 		return fiber.NewError(fiber.StatusNotFound, "not found")
 	}
 	full, err := h.store.ResolveFilePath(item.FilePath)
 	if err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, err.Error())
 	}
+	if item.Type == model.TypeFile {
+		file, err := os.Open(full)
+		if os.IsNotExist(err) {
+			return fiber.NewError(fiber.StatusNotFound, "file missing")
+		}
+		if err != nil {
+			return fiber.ErrInternalServerError
+		}
+		c.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": item.Filename}))
+		c.Set("Content-Type", "application/octet-stream")
+		return c.SendStream(file, int(item.Size))
+	}
 	if _, err := os.Stat(full); os.IsNotExist(err) {
 		return fiber.NewError(fiber.StatusNotFound, "file missing")
 	}
 	return c.SendFile(full, true)
+}
+
+func downloadName(name string) string {
+	name = filepath.Base(strings.ReplaceAll(name, `\`, "/"))
+	name = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) {
+			return -1
+		}
+		return r
+	}, name)
+	if name == "." || name == ".." || name == "/" || strings.TrimSpace(name) == "" {
+		return "attachment"
+	}
+	return name
 }
 
 func (h *Handler) DeleteQueueItem(c *fiber.Ctx) error {

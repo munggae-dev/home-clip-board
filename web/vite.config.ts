@@ -37,7 +37,7 @@ export default defineConfig({
         lang: 'ko',
         name: 'Home Clip Board',
         short_name: 'ClipBoard',
-        description: 'Tailscale 기기 간 텍스트·이미지 공유',
+        description: 'Tailscale 기기 간 텍스트·이미지·첨부파일 공유',
         theme_color: '#4f46e5',
         background_color: '#0f172a',
         display: 'standalone',
@@ -51,7 +51,8 @@ export default defineConfig({
           enctype: 'multipart/form-data',
           params: {
             title: 'title', text: 'text', url: 'url',
-            files: [{ name: 'images', accept: ['image/*'] }],
+            // Keep the multipart field compatible with installed WebAPKs.
+            files: [{ name: 'images', accept: ['*/*'] }],
           },
         },
         prefer_related_applications: false,

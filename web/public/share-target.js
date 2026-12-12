@@ -24,7 +24,7 @@ function shareFilesWithPage(clientId, files) {
     channel.onmessage = async ({ data }) => {
       if (data !== 'ready') return
       try {
-        // Only the window created by this POST may receive its photos.
+        // Only the window created by this POST may receive its files.
         // The channel merely signals readiness, even across controller updates.
         const client = await self.clients.get(clientId)
         if (client?.type === 'window' && client.url === new URL('/share', self.location.origin).href) {
@@ -57,7 +57,7 @@ async function reviewShare(event) {
   const json = JSON.stringify([...lines].join('\n')).replace(/</g, '\\u003c')
   const page = await shell.text()
   const files = form.getAll('images').filter((part) =>
-    !(part instanceof File && part.name === '' && part.size === 0))
+    part instanceof File && (part.name !== '' || part.size !== 0))
   const handoff = files.length ? shareFilesWithPage(event.resultingClientId, files) : null
   const fileInfo = handoff ? JSON.stringify({ token: handoff.token, count: files.length }) : ''
   const fileScript = fileInfo ? '<script type="application/json" id="shared-files">' + fileInfo + '</script>' : ''

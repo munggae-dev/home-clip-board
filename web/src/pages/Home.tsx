@@ -8,7 +8,7 @@ import {
   type QueueItemMeta,
 } from '../api/client'
 import { copyImageToClipboard } from '../lib/copy-image'
-import { filterImageFiles, readIncomingData } from '../lib/input-files'
+import { formatSize, readIncomingData } from '../lib/input-files'
 import Toast from '../components/Toast'
 import { useClipUploads } from '../hooks/useClipUploads'
 import { useQueue } from '../hooks/useQueue'
@@ -25,13 +25,6 @@ function formatTime(iso: string) {
   } catch {
     return iso
   }
-}
-
-function formatSize(bytes?: number) {
-  if (!bytes) return ''
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
 function isTypingTarget(el: EventTarget | null): boolean {
@@ -66,17 +59,18 @@ export default function Home() {
   function handleDrop(e: React.DragEvent) {
     e.preventDefault()
     setDragOver(false)
-    if (!uploadBlocked) void submit(readIncomingData(e.dataTransfer))
+    if (uploadBlocked) return
+    void submit(readIncomingData(e.dataTransfer))
   }
 
   useEffect(() => {
     function onPaste(e: ClipboardEvent) {
       if (!e.clipboardData) return
       const payload = readIncomingData(e.clipboardData)
-      if (payload.images.length) {
+      if (payload.files.length) {
         e.preventDefault()
         if (!uploadBlocked) void submit({
-          images: payload.images,
+          files: payload.files,
           text: e.target === textareaRef.current ? undefined : payload.text,
         })
       } else if (payload.text && !isTypingTarget(e.target)) {
@@ -197,8 +191,17 @@ export default function Home() {
         </p>
       )}
       {status && (
-        <div className={`banner ${hasFailures ? 'warn' : 'ok'}`}>
-          <span role="status">{status.total}개 중 {status.sent}개 전송{uploading ? ' · 전송 중…' : ' 완료'}</span>
+        <div className={`banner ${hasFailures || status.excluded.length ? 'warn' : 'ok'}`}>
+          <span role="status">
+            {status.total}개 중 {status.sent}개 전송{uploading ? ' 중…' : status.sent === status.total ? ' 완료' : ''}
+            {status.excluded.length > 0 && ` · ${status.excluded.length}개 제외`}
+            {hasFailures && ` · ${status.failed.length}개 실패`}
+          </span>
+          {status.excluded.length > 0 && (
+            <ul>
+              {status.excluded.map((reason, index) => <li key={index}>{reason}</li>)}
+            </ul>
+          )}
           {hasFailures && !uploading && (
             <>
               <ul>
@@ -243,22 +246,21 @@ export default function Home() {
           aria-label="파일 드롭 또는 붙여넣기 영역"
         >
           <p className="dropzone-hint desktop-only">
-            이미지·텍스트를 <strong>드래그</strong>하거나{' '}
-            <kbd>Ctrl</kbd>+<kbd>V</kbd>로 붙여넣기 · 클릭하여 파일 선택
+            사진이나 파일을 선택하거나 끌어놓으면 바로 전송됩니다.{' '}
+            <kbd>Ctrl</kbd>+<kbd>V</kbd>로 붙여넣기도 가능해요.
           </p>
           <p className="dropzone-hint mobile-only">
-            탭하여 이미지 선택 · 아래에 텍스트 입력
+            사진이나 파일을 선택하면 바로 전송됩니다.
           </p>
 
           <input
             ref={fileRef}
             type="file"
-            accept="image/jpeg,image/png,image/webp,image/gif"
             multiple
             hidden
             disabled={uploadBlocked}
             onChange={(e) => {
-              if (e.target.files) void submit({ images: filterImageFiles(e.target.files) })
+              if (e.target.files) void submit({ files: Array.from(e.target.files) })
               e.target.value = ''
             }}
           />
@@ -267,7 +269,8 @@ export default function Home() {
             ref={textareaRef}
             className="textarea dropzone-textarea"
             rows={3}
-            placeholder="텍스트 입력 후 추가 (붙여넣은 이미지는 바로 업로드)"
+            aria-label="보낼 텍스트"
+            placeholder="텍스트 입력 또는 붙여넣기"
             value={text}
             disabled={uploading}
             onChange={(e) => setText(e.target.value)}
@@ -301,27 +304,30 @@ export default function Home() {
               }}
               disabled={uploadBlocked}
             >
-              이미지 선택
+              파일 선택
             </button>
           </div>
+          <p className="hint upload-limits">첨부파일은 개당 5 MB까지 · JPEG, PNG, WebP, GIF는 장당 10 MiB까지</p>
         </div>
       </section>
 
       <section className="queue-section">
         <h2>큐 ({items.length})</h2>
         {items.length === 0 && !loading && (
-          <p className="empty">항목이 없습니다. 텍스트나 이미지를 추가하세요.</p>
+          <p className="empty">항목이 없습니다. 텍스트, 이미지 또는 파일을 추가하세요.</p>
         )}
         <ul className="queue-list">
           {items.map((item) => (
             <li key={item.id} className="queue-item">
-              <div className="queue-item-main" onClick={() => handleExpand(item)}>
+              <div className={`queue-item-main ${item.type}`} onClick={item.type === 'file' ? undefined : () => handleExpand(item)}>
                 <span className={`badge ${item.type}`}>
-                  {item.type === 'text' ? 'TXT' : 'IMG'}
+                  {{ text: 'TXT', image: 'IMG', file: '파일' }[item.type]}
                 </span>
                 <div className="queue-item-body">
                   {item.type === 'text' ? (
                     <p className="preview">{item.preview || '(빈 텍스트)'}</p>
+                  ) : item.type === 'file' ? (
+                    <p className="preview"><bdi>{item.filename}</bdi></p>
                   ) : (
                     item.thumb_url && (
                       <img
@@ -334,11 +340,17 @@ export default function Home() {
                   )}
                   <span className="meta">
                     {formatTime(item.created_at)}
-                    {item.size ? ` · ${formatSize(item.size)}` : ''}
+                    {item.size !== undefined && ` · ${formatSize(item.size)}`}
                   </span>
                 </div>
               </div>
               <div className="queue-item-actions">
+                {item.type === 'file' && (
+                  <a className="btn secondary small" href={fileUrl(item.id)} download={item.filename}
+                    aria-label={`${item.filename} 다운로드`}>
+                    다운로드
+                  </a>
+                )}
                 {item.type === 'text' && (
                   <button
                     type="button"

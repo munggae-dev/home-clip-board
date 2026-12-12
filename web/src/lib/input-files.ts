@@ -1,22 +1,31 @@
 const IMAGE_TYPES = /^image\/(jpeg|png|webp|gif)$/i
 
-export function sharedImageIssue(file: File): string | undefined {
-  if (!IMAGE_TYPES.test(file.type)) return 'JPEG, PNG, WebP, GIF 파일만 보낼 수 있습니다.'
-  if (file.size > 10 * 1024 * 1024) return '파일 크기가 10 MiB를 넘습니다.'
+export function fileKind(file: File): 'image' | 'file' {
+  return IMAGE_TYPES.test(file.type) ? 'image' : 'file'
 }
 
-export function filterImageFiles(files: FileList | File[]): File[] {
-  return Array.from(files).filter(file => IMAGE_TYPES.test(file.type))
+export function fileIssue(file: File): string | undefined {
+  if (fileKind(file) === 'image') {
+    if (file.size > 10 * 1024 * 1024) return '이미지는 10 MiB까지 보낼 수 있습니다.'
+  } else if (file.size > 5_000_000) {
+    return '첨부파일은 5 MB까지 보낼 수 있습니다.'
+  }
+}
+
+export function formatSize(bytes: number) {
+  if (bytes < 1000) return `${bytes} B`
+  if (bytes < 1_000_000) return `${(bytes / 1000).toFixed(1)} KB`
+  return `${(bytes / 1_000_000).toFixed(1)} MB`
 }
 
 export function readIncomingData(dt: DataTransfer) {
-  const images = filterImageFiles(dt.files)
-  if (!images.length) {
+  const files = Array.from(dt.files)
+  if (!files.length) {
     for (const item of Array.from(dt.items)) {
       if (item.kind !== 'file') continue
       const file = item.getAsFile()
-      if (file && IMAGE_TYPES.test(file.type)) images.push(file)
+      if (file) files.push(file)
     }
   }
-  return { images, text: dt.getData('text/plain').trim() }
+  return { files, text: dt.getData('text/plain').trim() }
 }
