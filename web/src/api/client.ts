@@ -63,8 +63,15 @@ export async function checkHealth(): Promise<{ status: string }> {
   return request('/api/health')
 }
 
-export async function listQueue(limit = 100, signal?: AbortSignal): Promise<{ items: QueueItemMeta[] }> {
-  return request(`/api/queue?limit=${limit}`, { signal })
+export type QueueView = { type: QueueItemMeta['type'] | ''; q: string; offset: number }
+export const queuePageSize = 100
+
+export async function listQueue(view: QueueView, signal: AbortSignal): Promise<{ items: QueueItemMeta[]; total: number }> {
+  const params = new URLSearchParams({ limit: String(queuePageSize) })
+  if (view.type) params.set('type', view.type)
+  if (view.q) params.set('q', view.q)
+  if (view.offset) params.set('offset', String(view.offset))
+  return request(`/api/queue?${params}`, { signal })
 }
 
 export function openQueueEvents(): EventSource {

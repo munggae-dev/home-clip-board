@@ -1,0 +1,56 @@
+.install-banner {
+  position: relative;
+  margin-bottom: 10px;
+  border-radius: 10px;
+  background: linear-gradient(105deg, #292759, #1e293b);
+  box-shadow: inset 0 0 0 1px #414478;
+  color: #e0e7ff;
+}
+
+.install-action,
+.install-dismiss {
+  min-height: 44px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.install-action {
+  width: calc(100% - 44px);
+  padding: 0 0.85rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-align: left;
+}
+
+summary.install-action {
+  line-height: 44px;
+}
+
+.install-dismiss {
+  position: absolute;
+  inset: 0 0 auto auto;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  color: #c7d2fe;
+}
+
+.install-action:hover,
+.install-dismiss:hover {
+  background: #ffffff0c;
+}
+
+.install-steps {
+  margin: 0;
+  font-size: 0.875rem;
+  color: #cbd5e1;
+  line-height: 1.55;
+}
+
+.install-banner .install-steps {
+  padding: 0 0.85rem 0.75rem;
+}

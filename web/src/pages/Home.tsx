@@ -5,27 +5,19 @@ import {
   deleteQueueItem,
   fileUrl,
   getQueueItem,
+  queuePageSize,
   type QueueItemMeta,
 } from '../api/client'
 import { copyImageToClipboard } from '../lib/copy-image'
-import { formatSize, readIncomingData } from '../lib/input-files'
+import { readIncomingData } from '../lib/input-files'
+import Icon from '../components/Icon'
+import InstallBanner from '../components/InstallBanner'
+import QueueEntry from '../components/QueueEntry'
+import QueueToolbar from '../components/QueueToolbar'
 import Toast from '../components/Toast'
 import { useClipUploads } from '../hooks/useClipUploads'
 import { useQueue } from '../hooks/useQueue'
 import { useToast } from '../hooks/useToast'
-
-function formatTime(iso: string) {
-  try {
-    return new Date(iso).toLocaleString('ko-KR', {
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    })
-  } catch {
-    return iso
-  }
-}
 
 function isTypingTarget(el: EventTarget | null): boolean {
   if (!(el instanceof HTMLElement)) return false
@@ -34,12 +26,12 @@ function isTypingTarget(el: EventTarget | null): boolean {
 }
 
 export default function Home() {
-  const { items, loading, listError, refresh } = useQueue()
+  const { items, total, view, setView, loading, listError, refresh } = useQueue()
   const [text, setText] = useState('')
   const [dragOver, setDragOver] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [expandedId, setExpandedId] = useState<string | null>(null)
-  const [expandedContent, setExpandedContent] = useState('')
+  const [expanded, setExpanded] = useState<{ id: string; content?: string } | null>(null)
+  const queueRef = useRef<HTMLElement>(null)
   const { toast, show: showToast } = useToast()
   const fileRef = useRef<HTMLInputElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -65,7 +57,7 @@ export default function Home() {
 
   useEffect(() => {
     function onPaste(e: ClipboardEvent) {
-      if (!e.clipboardData) return
+      if (!e.clipboardData || (e.target instanceof HTMLInputElement && e.target.type === 'search')) return
       const payload = readIncomingData(e.clipboardData)
       if (payload.files.length) {
         e.preventDefault()
@@ -94,24 +86,21 @@ export default function Home() {
   }
 
   async function handleExpand(item: QueueItemMeta) {
-    if (expandedId === item.id) {
-      setExpandedId(null)
-      setExpandedContent('')
+    if (expanded?.id === item.id) {
+      setExpanded(null)
       return
     }
-    if (item.type === 'text') {
-      setExpandedId(item.id)
-      setExpandedContent('')
-      try {
-        const full = await getQueueItem(item.id)
-        setExpandedContent(full.content ?? item.preview ?? '')
-      } catch (e) {
-        setError(e instanceof ApiError ? e.message : '내용을 불러오지 못했습니다.')
-      }
-      return
+    const selection = { id: item.id }
+    setExpanded(selection)
+    if (item.type !== 'text') return
+    try {
+      const full = await getQueueItem(item.id)
+      // A slower previous request must never replace another item's text.
+      setExpanded(current => current === selection ? { id: item.id, content: full.content ?? item.preview ?? '' } : current)
+    } catch (e) {
+      setExpanded(current => current === selection ? null : current)
+      setError(e instanceof ApiError ? e.message : '내용을 불러오지 못했습니다.')
     }
-    setExpandedId(item.id)
-    setExpandedContent('')
   }
 
   async function handleCopyText(item: QueueItemMeta) {
@@ -122,8 +111,7 @@ export default function Home() {
         await navigator.clipboard.writeText(content)
         showToast('텍스트가 복사되었습니다.')
       } catch {
-        setExpandedId(item.id)
-        setExpandedContent(content)
+        setExpanded({ id: item.id, content })
         showToast('복사 권한이 없습니다. 텍스트를 직접 선택하세요.', 'error')
       }
     } catch (e) {
@@ -139,7 +127,7 @@ export default function Home() {
       showToast('이미지가 복사되었습니다.')
       return
     }
-    setExpandedId(item.id)
+    setExpanded({ id: item.id })
     showToast('이미지 복사에 실패했습니다.', 'error')
   }
 
@@ -148,22 +136,27 @@ export default function Home() {
     setError(null)
     try {
       await deleteQueueItem(id)
-      if (expandedId === id) {
-        setExpandedId(null)
-        setExpandedContent('')
-      }
+      setExpanded(current => current?.id === id ? null : current)
       await refresh()
     } catch (e) {
       setError(e instanceof ApiError ? e.message : '삭제에 실패했습니다.')
     }
   }
 
+  function goToPage(offset: number) {
+    setExpanded(null)
+    setView({ ...view, offset })
+    queueRef.current?.focus({ preventScroll: true })
+    queueRef.current?.scrollIntoView({ block: 'start' })
+  }
+
   const busy = loading || uploading
 
   return (
-    <div className="page">
+    <main className="page home">
       <header className="page-header">
         <div className="board-title">
+          <img src="/favicon.svg" alt="" width="32" height="32" />
           <h1>Home Clip Board</h1>
           <small className="board-version" title="실행 중인 웹 앱 버전">v{__APP_VERSION__}</small>
         </div>
@@ -175,15 +168,16 @@ export default function Home() {
               setError(null)
               void refresh()
             }}
-            disabled={busy}
+            disabled={busy} title="새로고침" aria-label="새로고침"
           >
-            {loading ? '…' : '새로고침'}
+            <Icon name="refresh" /><span>새로고침</span>
           </button>
-          <Link to="/settings" className="btn secondary small">
-            설정
+          <Link to="/settings" className="btn secondary small" title="설정" aria-label="설정">
+            <Icon name="settings" /><span>설정</span>
           </Link>
         </div>
       </header>
+      <InstallBanner />
 
       {(error || listError) && (
         <p className="banner err" role="alert">
@@ -197,6 +191,11 @@ export default function Home() {
             {status.excluded.length > 0 && ` · ${status.excluded.length}개 제외`}
             {hasFailures && ` · ${status.failed.length}개 실패`}
           </span>
+          {!uploading && !hasFailures && (
+            <button type="button" className="dismiss-status" onClick={dismiss} aria-label="전송 결과 닫기">
+              <Icon name="close" />
+            </button>
+          )}
           {status.excluded.length > 0 && (
             <ul>
               {status.excluded.map((reason, index) => <li key={index}>{reason}</li>)}
@@ -224,8 +223,7 @@ export default function Home() {
 
       {toast && <Toast message={toast.message} variant={toast.variant} />}
 
-      <section className="card add-section">
-        <h2>추가</h2>
+      <section className="card add-section" aria-label="항목 추가">
         <div
           ref={dropRef}
           className={`dropzone${dragOver ? ' dropzone-active' : ''}${uploading ? ' dropzone-busy' : ''}`}
@@ -236,23 +234,9 @@ export default function Home() {
             if (uploadBlocked || (e.target as HTMLElement).closest('textarea, button, a, input')) return
             fileRef.current?.click()
           }}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              if (uploadBlocked || (e.target as HTMLElement).closest('textarea, button, a, input')) return
-              fileRef.current?.click()
-            }
-          }}
           role="region"
           aria-label="파일 드롭 또는 붙여넣기 영역"
         >
-          <p className="dropzone-hint desktop-only">
-            사진이나 파일을 선택하거나 끌어놓으면 바로 전송됩니다.{' '}
-            <kbd>Ctrl</kbd>+<kbd>V</kbd>로 붙여넣기도 가능해요.
-          </p>
-          <p className="dropzone-hint mobile-only">
-            사진이나 파일을 선택하면 바로 전송됩니다.
-          </p>
-
           <input
             ref={fileRef}
             type="file"
@@ -268,7 +252,7 @@ export default function Home() {
           <textarea
             ref={textareaRef}
             className="textarea dropzone-textarea"
-            rows={3}
+            rows={1}
             aria-label="보낼 텍스트"
             placeholder="텍스트 입력 또는 붙여넣기"
             value={text}
@@ -280,157 +264,53 @@ export default function Home() {
                 void handleAddText()
               }
             }}
-            onClick={(e) => e.stopPropagation()}
           />
 
-          <div className="btn-row">
-            <button
-              type="button"
-              className="btn primary"
-              onClick={(e) => {
-                e.stopPropagation()
-                void handleAddText()
-              }}
-              disabled={!text.trim() || uploadBlocked}
-            >
-              {uploading ? '업로드 중…' : '텍스트 추가'}
+          <div className="compose-actions">
+            <button type="button" className="btn secondary" onClick={() => fileRef.current?.click()}
+              aria-describedby="upload-hint" disabled={uploadBlocked}>
+              <Icon name="attach" />파일 선택
             </button>
-            <button
-              type="button"
-              className="btn secondary"
-              onClick={(e) => {
-                e.stopPropagation()
-                fileRef.current?.click()
-              }}
-              disabled={uploadBlocked}
-            >
-              파일 선택
+            <button type="button" className="btn primary" onClick={handleAddText}
+              title="Ctrl 또는 ⌘ + Enter" disabled={!text.trim() || uploadBlocked}>
+              {uploading ? '전송 중…' : '텍스트 추가'}
             </button>
           </div>
-          <p className="hint upload-limits">첨부파일은 개당 5 MB까지 · JPEG, PNG, WebP, GIF는 장당 10 MiB까지</p>
+          <p className="upload-limits" id="upload-hint">
+            <span>선택<span className="desktop-only">·드롭</span> 즉시 전송</span>
+            <span>파일 5 MB · 이미지 10 MiB</span>
+          </p>
         </div>
       </section>
 
-      <section className="queue-section">
-        <h2>큐 ({items.length})</h2>
-        {items.length === 0 && !loading && (
-          <p className="empty">항목이 없습니다. 텍스트, 이미지 또는 파일을 추가하세요.</p>
+      <section className="queue-section" ref={queueRef} tabIndex={-1} aria-labelledby="recent-title">
+        <QueueToolbar view={view} setView={setView} total={total} loading={loading} />
+        {items.length === 0 && !loading && !listError && (
+          <p className="empty" role="status">
+            {view.q ? '검색 결과가 없습니다. 다른 검색어를 입력해 보세요.' :
+              view.type ? '이 유형의 항목이 없습니다.' : '아직 항목이 없습니다. 텍스트나 파일을 보내 보세요.'}
+          </p>
         )}
-        <ul className="queue-list">
-          {items.map((item) => (
-            <li key={item.id} className="queue-item">
-              <div className={`queue-item-main ${item.type}`} onClick={item.type === 'file' ? undefined : () => handleExpand(item)}>
-                <span className={`badge ${item.type}`}>
-                  {{ text: 'TXT', image: 'IMG', file: '파일' }[item.type]}
-                </span>
-                <div className="queue-item-body">
-                  {item.type === 'text' ? (
-                    <p className="preview">{item.preview || '(빈 텍스트)'}</p>
-                  ) : item.type === 'file' ? (
-                    <p className="preview"><bdi>{item.filename}</bdi></p>
-                  ) : (
-                    item.thumb_url && (
-                      <img
-                        src={fileUrl(item.id)}
-                        alt=""
-                        className="thumb"
-                        loading="lazy"
-                      />
-                    )
-                  )}
-                  <span className="meta">
-                    {formatTime(item.created_at)}
-                    {item.size !== undefined && ` · ${formatSize(item.size)}`}
-                  </span>
-                </div>
-              </div>
-              <div className="queue-item-actions">
-                {item.type === 'file' && (
-                  <a className="btn secondary small" href={fileUrl(item.id)} download={item.filename}
-                    aria-label={`${item.filename} 다운로드`}>
-                    다운로드
-                  </a>
-                )}
-                {item.type === 'text' && (
-                  <button
-                    type="button"
-                    className="btn secondary small"
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      void handleCopyText(item)
-                    }}
-                  >
-                    복사
-                  </button>
-                )}
-                {item.type === 'image' && item.thumb_url && (
-                  <>
-                    <button
-                      type="button"
-                      className="btn secondary small"
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        void handleCopyImage(item)
-                      }}
-                    >
-                      이미지 복사
-                    </button>
-                    <a
-                      className="btn secondary small"
-                      href={fileUrl(item.id)}
-                      download={`clip-${item.id}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      다운로드
-                    </a>
-                    <a
-                      className="btn secondary small"
-                      href={fileUrl(item.id)}
-                      target="_blank"
-                      rel="noreferrer"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      새 탭
-                    </a>
-                  </>
-                )}
-                <button
-                  type="button"
-                  className="btn danger small"
-                  onClick={() => handleDelete(item.id)}
-                >
-                  삭제
-                </button>
-              </div>
-              {expandedId === item.id && item.type === 'text' && (
-                <textarea
-                  className="expanded-text"
-                  readOnly
-                  value={expandedContent}
-                  rows={6}
-                />
-              )}
-              {expandedId === item.id &&
-                item.type === 'image' &&
-                item.thumb_url && (
-                  <div className="expanded-image">
-                    <img
-                      src={fileUrl(item.id)}
-                      alt=""
-                      className="expanded-image-img"
-                    />
-                    <p className="expanded-image-hint">
-                      「이미지 복사」가 안 되면 이 그림에서{' '}
-                      <strong>우클릭 → 이미지 복사</strong> (Mac: Ctrl+클릭)
-                    </p>
-                  </div>
-                )}
-            </li>
+        <ul className="queue-list" aria-busy={loading}>
+          {items.map(item => (
+            <QueueEntry key={item.id} item={item}
+              expanded={expanded?.id === item.id} content={expanded?.content}
+              onToggle={() => void handleExpand(item)}
+              onCopy={() => void (item.type === 'image' ? handleCopyImage(item) : handleCopyText(item))}
+              onDelete={() => void handleDelete(item.id)}
+            />
           ))}
         </ul>
+        {total > queuePageSize && (
+          <nav className="queue-pages" aria-label="항목 페이지">
+            <button type="button" className="btn secondary" disabled={loading || view.offset === 0}
+              onClick={() => goToPage(view.offset - queuePageSize)}>이전</button>
+            <span>{view.offset + 1}–{view.offset + items.length} / {total}</span>
+            <button type="button" className="btn secondary" disabled={loading || view.offset + items.length >= total}
+              onClick={() => goToPage(view.offset + queuePageSize)}>다음</button>
+          </nav>
+        )}
       </section>
-    </div>
+    </main>
   )
 }

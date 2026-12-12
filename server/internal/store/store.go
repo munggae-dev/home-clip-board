@@ -157,24 +157,65 @@ func (s *Store) Insert(item model.QueueItem, key string, digest []byte) (*model.
 }
 
 func (s *Store) List(limit int) ([]model.QueueItemMeta, error) {
-	if limit <= 0 || limit > 500 {
-		limit = 100
+	items, _, err := s.ListFiltered(QueueFilter{Limit: limit})
+	return items, err
+}
+
+type QueueFilter struct {
+	Type   string
+	Query  string
+	Limit  int
+	Offset int
+}
+
+func (s *Store) ListFiltered(filter QueueFilter) ([]model.QueueItemMeta, int, error) {
+	if filter.Limit <= 0 || filter.Limit > 500 {
+		filter.Limit = 100
 	}
-	rows, err := s.db.Query(
-		`SELECT id, type, content, filename, mime, size, created_at FROM queue_items ORDER BY created_at DESC LIMIT ?`,
-		limit,
+
+	var conditions []string
+	var args []any
+	if filter.Type != "" {
+		conditions = append(conditions, "type = ?")
+		args = append(args, filter.Type)
+	}
+	if filter.Query != "" {
+		// instr treats % and _ literally. SQLite lower folds ASCII letters.
+		conditions = append(conditions, `instr(lower(CASE type
+			WHEN 'text' THEN content WHEN 'file' THEN filename END), lower(?)) > 0`)
+		args = append(args, filter.Query)
+	}
+	where := ""
+	if len(conditions) > 0 {
+		where = " WHERE " + strings.Join(conditions, " AND ")
+	}
+
+	// Keep the count and page in one snapshot, even when the offset is past the last row.
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, 0, err
+	}
+	defer tx.Rollback()
+	var total int
+	if err := tx.QueryRow("SELECT COUNT(*) FROM queue_items"+where, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	rows, err := tx.Query(
+		`SELECT id, type, content, filename, mime, size, created_at FROM queue_items`+where+
+			` ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
+		append(args, filter.Limit, max(0, filter.Offset))...,
 	)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer rows.Close()
 
-	var items []model.QueueItemMeta
+	items := make([]model.QueueItemMeta, 0, min(filter.Limit, total))
 	for rows.Next() {
 		var id, typ, content, filename, mime, createdStr string
 		var size int64
 		if err := rows.Scan(&id, &typ, &content, &filename, &mime, &size, &createdStr); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		createdAt, _ := time.Parse(time.RFC3339Nano, createdStr)
 		meta := model.QueueItemMeta{
@@ -193,7 +234,7 @@ func (s *Store) List(limit int) ([]model.QueueItemMeta, error) {
 		}
 		items = append(items, meta)
 	}
-	return items, rows.Err()
+	return items, total, rows.Err()
 }
 
 func (s *Store) GetByID(id string) (*model.QueueItem, error) {

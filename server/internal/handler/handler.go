@@ -49,15 +49,22 @@ func (h *Handler) Health(c *fiber.Ctx) error {
 }
 
 func (h *Handler) ListQueue(c *fiber.Ctx) error {
-	limit := c.QueryInt("limit", 100)
-	items, err := h.store.List(limit)
+	filter := store.QueueFilter{
+		Type:   c.Query("type"),
+		Query:  strings.TrimSpace(c.Query("q")),
+		Limit:  c.QueryInt("limit", 100),
+		Offset: c.QueryInt("offset"),
+	}
+	switch filter.Type {
+	case "", model.TypeText, model.TypeImage, model.TypeFile:
+	default:
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "지원하지 않는 항목 유형입니다."})
+	}
+	items, total, err := h.store.ListFiltered(filter)
 	if err != nil {
 		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
 	}
-	if items == nil {
-		items = []model.QueueItemMeta{}
-	}
-	return c.JSON(fiber.Map{"items": items})
+	return c.JSON(fiber.Map{"items": items, "total": total})
 }
 
 func requestKey(c *fiber.Ctx) (string, error) {

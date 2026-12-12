@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ApiError, checkHealth } from '../api/client'
+import InstallBanner from '../components/InstallBanner'
 import { launcherVersionAtStart } from '../lib/launcher-version'
 
 type VersionCheck =
@@ -103,10 +104,11 @@ export default function Settings() {
   return (
     <div className="page">
       <header className="page-header">
-        <Link to="/" className="back-link">← 큐</Link>
+        <Link to="/" className="back-link">← 보드</Link>
         <h1>접속 설정</h1>
       </header>
 
+      <InstallBanner settings />
       <VersionInfo />
 
       <section className="card">

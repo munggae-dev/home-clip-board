@@ -1,57 +1,86 @@
+import { createContext, useContext, useState, type PropsWithChildren } from 'react'
 import { Link } from 'react-router-dom'
 import { usePwaInstall } from '../hooks/usePwaInstall'
+import './InstallBanner.css'
 
-export default function InstallBanner() {
-  const { standalone, canInstall, install, ios, needsHttpsHint } =
-    usePwaInstall()
+const hiddenKey = 'board.installBanner.hidden'
+const InstallContext = createContext<ReturnType<typeof usePwaInstall> | null>(null)
 
-  if (standalone) return null
+// Keep the browser's one-shot install prompt when switching routes.
+export function InstallProvider({ children }: PropsWithChildren) {
+  const install = usePwaInstall()
+  return <InstallContext.Provider value={install}>{children}</InstallContext.Provider>
+}
+
+function isHidden() {
+  try {
+    return localStorage.getItem(hiddenKey) === '1'
+  } catch {
+    return false
+  }
+}
+
+export default function InstallBanner({ settings = false }: { settings?: boolean }) {
+  const pwa = useContext(InstallContext)
+  const [hidden, setHidden] = useState(isHidden)
+  const [promptFailed, setPromptFailed] = useState(false)
+
+  if (!pwa || pwa.standalone || (!settings && hidden)) return null
+
+  function dismiss() {
+    setHidden(true)
+    try {
+      localStorage.setItem(hiddenKey, '1')
+    } catch {
+      // Storage can be unavailable in private browsing.
+    }
+  }
+
+  const instructions = (
+    <p className="install-steps">
+      {pwa.needsHttpsHint ? (
+        <>Tailscale에 연결하고 보드의 HTTPS 주소를 열어 주세요.{' '}
+          {!settings && <Link to="/settings">접속 설정</Link>}</>
+      ) : pwa.ios ? (
+        <>Safari에서 공유 버튼을 누르고 <strong>홈 화면에 추가</strong>를 선택하세요.</>
+      ) : (
+        <>Chrome 또는 Edge에서 주소창의 설치 아이콘이나 메뉴의 <strong>앱 설치</strong>를 선택하세요.</>
+      )}
+    </p>
+  )
+
+  const installButton = pwa.canInstall && !promptFailed && (
+    <button
+      type="button"
+      className={settings ? 'btn primary' : 'install-action'}
+      onClick={() => void pwa.install().catch(() => setPromptFailed(true))}
+    >
+      앱 설치
+    </button>
+  )
+
+  if (settings) {
+    return (
+      <section className="card">
+        <h2>보드 앱 설치</h2>
+        {installButton || instructions}
+      </section>
+    )
+  }
 
   return (
-    <aside className="install-banner" role="region" aria-label="앱 설치 안내">
-      <div className="install-banner-inner">
-        <strong>앱으로 설치</strong>
-        <p className="install-banner-text">
-          브라우저 탭이 아닌 <strong>독립 앱</strong>처럼 쓰려면 설치하세요.
-          주소창·탭 없이 전체 화면으로 열립니다.
-        </p>
-
-        {needsHttpsHint && (
-          <p className="install-banner-warn">
-            Tailscale에 연결하고 서버의 HTTPS 주소로 열어 주세요. 인증서 설정은{' '}
-            <Link to="/settings">접속 안내</Link>에서 확인할 수 있습니다.
-          </p>
-        )}
-
-        {canInstall && (
-          <button
-            type="button"
-            className="btn primary install-btn"
-            onClick={() => void install()}
-          >
-            앱 설치
-          </button>
-        )}
-
-        {!canInstall && ios && (
-          <p className="install-banner-steps">
-            iPhone/iPad: Safari 공유 버튼 → <strong>홈 화면에 추가</strong>
-          </p>
-        )}
-
-        {!canInstall && !ios && !needsHttpsHint && (
-          <p className="install-banner-steps">
-            Chrome/Edge: 주소창 오른쪽 <strong>설치</strong> (⊕) 또는 메뉴 →
-            앱 설치
-          </p>
-        )}
-
-        {!canInstall && !ios && needsHttpsHint && (
-          <p className="install-banner-steps">
-            HTTPS 접속 후 새로고침하면 「앱 설치」 버튼이 나타날 수 있습니다.
-          </p>
-        )}
-      </div>
+    <aside className="install-banner" aria-label="앱 설치 안내">
+      {installButton || (
+        <details open={promptFailed}>
+          <summary className="install-action">앱 설치 방법</summary>
+          {instructions}
+        </details>
+      )}
+      <button type="button" className="install-dismiss" aria-label="설치 안내 닫기" onClick={dismiss}>
+        <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+          <path d="m3 3 10 10M13 3 3 13" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+        </svg>
+      </button>
     </aside>
   )
 }

@@ -1,12 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ApiError, listQueue, openQueueEvents, type QueueItemMeta } from '../api/client'
+import { ApiError, listQueue, openQueueEvents, queuePageSize, type QueueView } from '../api/client'
 
 export function useQueue() {
-  const [items, setItems] = useState<QueueItemMeta[]>([])
+  const [view, setView] = useState<QueueView>({ type: '', q: '', offset: 0 })
+  const currentView = useRef(view)
+  const activeList = useRef<AbortController | null>(null)
+  const [result, setResult] = useState<{ view: QueueView; data: Awaited<ReturnType<typeof listQueue>> }>()
   const [loading, setLoading] = useState(true)
   const [listError, setListError] = useState<string | null>(null)
   const foregroundRefresh = useRef<(() => Promise<void>) | null>(null)
   const refresh = useCallback(async () => { await foregroundRefresh.current?.() }, [])
+
+  // Only the list request changes with the filters. Keep the same SSE connection.
+  useEffect(() => {
+    if (currentView.current === view) return
+    currentView.current = view
+    activeList.current?.abort()
+    void refresh()
+  }, [refresh, view])
 
   useEffect(() => {
     let source: EventSource | undefined
@@ -17,6 +28,7 @@ export function useQueue() {
       window.clearTimeout(initialFallback)
       source?.close()
       source = undefined
+      activeList.current?.abort()
       lifetime?.abort()
       lifetime = undefined
       foregroundRefresh.current = null
@@ -34,14 +46,27 @@ export function useQueue() {
         setLoading(true)
         do {
           dirty = false
+          const requested = currentView.current
+          const controller = new AbortController()
+          activeList.current = controller
           try {
-            const result = await listQueue(100, signal)
+            const data = await listQueue(requested, controller.signal)
             if (signal.aborted) return
-            setItems(result.items ?? [])
+            if (requested !== currentView.current) continue
+            // Deleting the last item on a page can move the end of the list.
+            if (requested.offset && requested.offset >= data.total) {
+              const offset = Math.max(0, Math.ceil(data.total / queuePageSize) - 1) * queuePageSize
+              setView(prev => prev === requested ? { ...prev, offset } : prev)
+              continue
+            }
+            setResult({ view: requested, data })
             setListError(null)
           } catch (error) {
             if (signal.aborted) return
+            if (requested !== currentView.current) continue
             setListError(error instanceof ApiError ? error.message : '목록을 불러오지 못했습니다.')
+          } finally {
+            if (activeList.current === controller) activeList.current = null
           }
         } while (dirty)
         pending = undefined
@@ -99,5 +124,9 @@ export function useQueue() {
     }
   }, [])
 
-  return { items, loading, listError, refresh }
+  const data = result?.view === view ? result.data : undefined
+  return {
+    items: data?.items ?? [], total: data?.total ?? data?.items.length ?? 0,
+    view, setView, loading: loading || (!data && !listError), listError, refresh,
+  }
 }
